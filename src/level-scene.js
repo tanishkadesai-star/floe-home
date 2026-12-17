@@ -1,89 +1,118 @@
 // Floe Home – the level scene: Pip hopping across floes.
 // Placeholder shapes only. All feel numbers live in src/tuning.js.
+// Level layouts live in data/levels/level-1.json ... level-5.json.
 
 const T = TUNING;
+const LEVEL_COUNT = 5;
 
 const COLOURS = {
   sea: 0x1e6fb8,
   wave: 0x4a90d0,
   floe: 0xffffff,
   floeEdge: 0xcfe6f7,
+  melt: 0xe2f1ff,         // melting ice is a little blue...
+  crack: 0x8fb8de,        // ...with cracks
+  slip: 0xeefeff,         // slippery ice is shiny...
+  shine: 0x9fe8ff,        // ...with shine stripes
+  whale: 0x34465c,
+  whaleBelly: 0x8aa0b8,
   checkpoint: 0xff8a3d,   // orange flag on checkpoint floes
   home: 0xffd23f,         // yellow ring on the last floe
   pip: 0x2b2b3a,
-  pipBelly: 0xffffff,
+  white: 0xffffff,
   shadow: 0x000000,
   marker: 0x0b2a4a,       // dark, so it shows on both ice and water
-  splash: 0xdff3ff
+  splash: 0xdff3ff,
+  fish: 0xff9f43,
+  wind: 0xffffff
 };
+
+const TEXT_STYLE = { fontFamily: 'Arial', color: '#ffffff', stroke: '#0b2a4a' };
 
 class LevelScene extends Phaser.Scene {
   constructor() {
     super('LevelScene');
   }
 
+  init(data) {
+    this.levelNumber = (data && data.level) || 1;
+  }
+
   preload() {
-    this.load.json('level-1', 'data/levels/level-1.json');
+    for (let n = 1; n <= LEVEL_COUNT; n++) {
+      this.load.json(`level-${n}`, `data/levels/level-${n}.json`);
+    }
   }
 
   create() {
-    this.level = this.cache.json.get('level-1');
+    this.level = this.cache.json.get(`level-${this.levelNumber}`);
     this.cameras.main.setBackgroundColor(COLOURS.sea);
 
     // In the game world, "up the screen" means smaller y numbers.
-    // The level file counts y upward from the start, so we flip it here.
-    this.startY = 0;
-    this.floes = this.level.floes.map((f, index) => ({
-      index,
-      x: f.x,
-      y: this.startY - f.y,
-      rx: T.FLOE_WIDTH / 2,
-      ry: (T.FLOE_WIDTH * T.FLOE_DEPTH_RATIO) / 2,
-      isCheckpoint: index % T.CHECKPOINT_EVERY === 0,
-      isHome: index === this.level.floes.length - 1
+    // The level files count y upward from the start, so we flip it here.
+    const last = this.level.floes.length - 1;
+    this.floes = this.level.floes.map((f, index) => {
+      const width = f.width || T.FLOE_WIDTH;
+      return {
+        index,
+        x: f.x,
+        y: -f.y,
+        type: f.type || 'normal',
+        rx: width / 2,
+        ry: (width * T.FLOE_DEPTH_RATIO) / 2,
+        isCheckpoint: index % T.CHECKPOINT_EVERY === 0 && index !== last,
+        isHome: index === last,
+        meltTimer: null,  // starts counting when Pip lands on a melting floe
+        size: 1,          // shrinks while melting
+        sunk: false
+      };
+    });
+    this.fish = (this.level.fish || []).map((f) => ({ x: f.x, y: -f.y, got: false }));
+    this.windZones = (this.level.wind || []).map((w) => ({
+      top: -w.to, bottom: -w.from, dir: w.direction === 'left' ? -1 : 1
     }));
 
     this.drawWaves();
     this.drawFloes();
+    this.drawFamily();
+    this.drawFish();
 
     // Landing marker, shadow and Pip (drawn in that order, so Pip is on top).
     this.marker = this.add.ellipse(0, 0, 48, 32).setStrokeStyle(4, COLOURS.marker, 1).setAlpha(T.MARKER_ALPHA);
     this.shadow = this.add.ellipse(0, 0, T.PIP_RADIUS * 2.2, T.PIP_RADIUS * 1.1, COLOURS.shadow, 1);
     this.pip = this.add.container(0, 0, [
-      this.add.circle(0, 0, T.PIP_RADIUS, COLOURS.pip).setStrokeStyle(4, COLOURS.pipBelly),
-      this.add.circle(0, -T.PIP_RADIUS * 0.45, T.PIP_RADIUS * 0.35, COLOURS.pipBelly) // a "face" so you can see which way is up
+      this.add.circle(0, 0, T.PIP_RADIUS, COLOURS.pip).setStrokeStyle(4, COLOURS.white),
+      this.add.circle(0, -T.PIP_RADIUS * 0.45, T.PIP_RADIUS * 0.35, COLOURS.white) // a "face" so you can see which way is up
     ]);
 
-    // Simple on-screen text (stays still while the camera moves).
-    this.hud = this.add.text(24, 20, '', { fontFamily: 'Arial', fontSize: '32px', color: '#ffffff' })
-      .setScrollFactor(0).setStroke('#0b2a4a', 6);
-    this.hint = this.add.text(T.GAME_WIDTH / 2, T.GAME_HEIGHT - 40,
-      'A / D  steer      W  hop far      S  hop short      or drag',
-      { fontFamily: 'Arial', fontSize: '28px', color: '#ffffff' })
-      .setOrigin(0.5).setScrollFactor(0).setStroke('#0b2a4a', 6);
-    this.banner = this.add.text(T.GAME_WIDTH / 2, T.GAME_HEIGHT / 2 - 80, '',
-      { fontFamily: 'Arial', fontSize: '64px', color: '#ffffff', fontStyle: 'bold' })
-      .setOrigin(0.5).setScrollFactor(0).setStroke('#0b2a4a', 10);
-
+    this.createWindLines();
+    this.createText();
     this.setUpControls();
 
     this.checkpointIndex = 0;
     this.bestFloe = 0;
+    this.fishCount = 0;
     this.squashTimer = 0;
+    this.windClock = 0;
+    this.currentZone = null;
+    this.windPush = 0;
     this.placePipOn(this.floes[0]);
     this.cameras.main.scrollY = this.pipY - T.CAMERA_PIP_SCREEN_Y;
     this.updateHud();
+    this.showIntro();
 
     // Lets the automatic checks know the scene started.
     window.floeHomeReady = true;
   }
 
-  // ---------- Drawing the level ----------
+  // ======================================================
+  //  Drawing the level
+  // ======================================================
 
   drawWaves() {
     // Faint wave dashes so you can see the camera moving over the sea.
     const top = this.floes[this.floes.length - 1].y - T.GAME_HEIGHT;
-    const bottom = this.startY + T.GAME_HEIGHT;
+    const bottom = T.GAME_HEIGHT;
     for (let y = bottom; y > top; y -= 90) {
       for (let i = 0; i < 4; i++) {
         const x = Phaser.Math.Between(40, T.GAME_WIDTH - 40);
@@ -94,19 +123,104 @@ class LevelScene extends Phaser.Scene {
 
   drawFloes() {
     for (const f of this.floes) {
-      this.add.ellipse(f.x, f.y + 6, f.rx * 2, f.ry * 2, COLOURS.floeEdge);   // thin edge for depth
-      this.add.ellipse(f.x, f.y, f.rx * 2, f.ry * 2, COLOURS.floe);
-      if (f.isCheckpoint && !f.isHome) {
-        this.add.rectangle(f.x + f.rx - 22, f.y - 18, 4, 40, 0x555555);        // flag pole
-        this.add.triangle(f.x + f.rx - 20, f.y - 30, 0, 0, 0, 20, 26, 10, COLOURS.checkpoint).setOrigin(0, 0);
+      const w = f.rx * 2, h = f.ry * 2;
+      const parts = [];
+
+      if (f.type === 'whale') {
+        // A whale seen from above, swimming up the screen: tail at the bottom.
+        parts.push(this.add.triangle(0, f.ry + 18, -34, 18, 34, 18, 0, -10, COLOURS.whale));
+        parts.push(this.add.ellipse(0, 0, w * 0.75, h * 1.2, COLOURS.whale));
+        parts.push(this.add.ellipse(0, 6, w * 0.4, h * 0.75, COLOURS.whaleBelly));
+        parts.push(this.add.circle(-w * 0.22, -h * 0.25, 5, COLOURS.white));
+        parts.push(this.add.circle(w * 0.22, -h * 0.25, 5, COLOURS.white));
+        parts.push(this.add.circle(0, -h * 0.45, 4, 0x1b2633)); // blowhole
+      } else {
+        parts.push(this.add.ellipse(0, 6, w, h, COLOURS.floeEdge));   // thin edge for depth
+        const top = f.type === 'melt' ? COLOURS.melt : f.type === 'slip' ? COLOURS.slip : COLOURS.floe;
+        parts.push(this.add.ellipse(0, 0, w, h, top));
+        if (f.type === 'melt') {
+          parts.push(this.add.rectangle(-w * 0.12, -4, w * 0.45, 3, COLOURS.crack).setRotation(0.5));
+          parts.push(this.add.rectangle(w * 0.15, 8, w * 0.35, 3, COLOURS.crack).setRotation(-0.6));
+        }
+        if (f.type === 'slip') {
+          parts.push(this.add.rectangle(-w * 0.1, -h * 0.15, w * 0.5, 6, COLOURS.shine).setRotation(-0.35));
+          parts.push(this.add.rectangle(w * 0.08, h * 0.12, w * 0.35, 6, COLOURS.shine).setRotation(-0.35));
+        }
+      }
+
+      if (f.isCheckpoint) {
+        parts.push(this.add.rectangle(f.rx - 22, -18, 4, 40, 0x555555));        // flag pole
+        parts.push(this.add.triangle(f.rx - 20, -30, 0, 0, 0, 20, 26, 10, COLOURS.checkpoint).setOrigin(0, 0));
       }
       if (f.isHome) {
-        this.add.ellipse(f.x, f.y, f.rx * 2 - 16, f.ry * 2 - 16).setStrokeStyle(6, COLOURS.home);
+        parts.push(this.add.ellipse(0, 0, w - 16, h - 16).setStrokeStyle(6, COLOURS.home));
+      }
+
+      f.view = this.add.container(f.x, f.y, parts);
+      if (f.type === 'whale') {
+        // Whales gently bob so they look alive.
+        this.tweens.add({ targets: f.view, scale: 1.04, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
       }
     }
   }
 
-  // ---------- Controls ----------
+  // Pip's family waits on the home floe: two grown-up penguins.
+  drawFamily() {
+    const home = this.floes[this.floes.length - 1];
+    this.family = [-1, 1].map((side) => this.add.container(home.x + side * home.rx * 0.55, home.y - 6, [
+      this.add.ellipse(0, 10, 50, 22, COLOURS.shadow, 0.3),
+      this.add.circle(0, 0, 30, COLOURS.pip).setStrokeStyle(4, COLOURS.white),
+      this.add.circle(0, -12, 11, COLOURS.white),
+      this.add.triangle(0, -26, -6, 0, 6, 0, 0, -9, COLOURS.home)   // beak
+    ]));
+  }
+
+  drawFish() {
+    for (const f of this.fish) {
+      f.view = this.add.container(f.x, f.y, [
+        this.add.triangle(16, 0, 0, 0, 12, -9, 12, 9, COLOURS.fish),  // tail
+        this.add.ellipse(0, 0, 30, 16, COLOURS.fish),
+        this.add.circle(-8, -2, 2.5, COLOURS.pip)                   // eye
+      ]);
+      this.tweens.add({ targets: f.view, y: f.y - 5, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    }
+  }
+
+  createWindLines() {
+    // Streaks that blow across the screen in windy stretches.
+    // They stay still on screen while the camera moves (scroll factor 0).
+    this.windLines = [];
+    for (let i = 0; i < 26; i++) {
+      const line = this.add.rectangle(
+        Phaser.Math.Between(0, T.GAME_WIDTH), Phaser.Math.Between(60, T.GAME_HEIGHT - 60),
+        80, 3, COLOURS.wind).setScrollFactor(0).setAlpha(0);
+      line.speedJitter = Phaser.Math.FloatBetween(0.7, 1.3);
+      this.windLines.push(line);
+    }
+  }
+
+  createText() {
+    this.hud = this.add.text(24, 20, '', { ...TEXT_STYLE, fontSize: '30px', strokeThickness: 6 }).setScrollFactor(0);
+    this.controlsHint = this.add.text(T.GAME_WIDTH / 2, T.GAME_HEIGHT - 36,
+      'A / D  steer      W  hop far      S  hop short      or drag      1-5  level',
+      { ...TEXT_STYLE, fontSize: '24px', strokeThickness: 5 }).setOrigin(0.5).setScrollFactor(0);
+    this.banner = this.add.text(T.GAME_WIDTH / 2, T.GAME_HEIGHT / 2 - 120, '',
+      { ...TEXT_STYLE, fontSize: '60px', fontStyle: 'bold', strokeThickness: 10, align: 'center' })
+      .setOrigin(0.5).setScrollFactor(0);
+    this.subBanner = this.add.text(T.GAME_WIDTH / 2, T.GAME_HEIGHT / 2 - 50, '',
+      { ...TEXT_STYLE, fontSize: '32px', strokeThickness: 6, align: 'center' })
+      .setOrigin(0.5).setScrollFactor(0);
+  }
+
+  showIntro() {
+    this.banner.setText(`Level ${this.levelNumber}: ${this.level.name}`).setAlpha(1);
+    this.subBanner.setText(this.level.hint || '').setAlpha(1);
+    this.tweens.add({ targets: [this.banner, this.subBanner], alpha: 0, delay: 2600, duration: 500 });
+  }
+
+  // ======================================================
+  //  Controls
+  // ======================================================
 
   setUpControls() {
     this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT');
@@ -117,9 +231,15 @@ class LevelScene extends Phaser.Scene {
     });
     this.input.on('pointerup', () => { this.drag = null; });
     this.input.on('pointerupoutside', () => { this.drag = null; });
+
+    // Keys 1 to 5 jump straight to a level (for testing and the demo).
+    this.input.keyboard.on('keydown', (event) => {
+      const n = Number(event.key);
+      if (Number.isInteger(n) && n >= 1 && n <= LEVEL_COUNT) this.scene.restart({ level: n });
+    });
   }
 
-  // Which way to steer: -1 left, 0 none, 1 right. Also returns a target x for drags.
+  // Which way to steer: -1 left, 0 none, 1 right. Or a target x while dragging.
   readSteering() {
     const k = this.keys;
     let dir = 0;
@@ -150,17 +270,25 @@ class LevelScene extends Phaser.Scene {
     return T.HOP_DISTANCE;
   }
 
-  // ---------- Each frame ----------
+  // ======================================================
+  //  Each frame
+  // ======================================================
 
   update(time, deltaMs) {
     const dt = Math.min(deltaMs / 1000, 0.05); // seconds; capped so a slow frame can't teleport Pip
 
+    this.updateMelting(dt);
+    this.updateWind(dt);
+
     if (this.state === 'hopping') {
       this.updateHop(dt);
+    } else if (this.state === 'sliding') {
+      this.updateSlide(dt);
     } else if (this.state === 'home') {
-      this.hopTime = (this.hopTime + dt) % T.AIR_TIME; // happy bouncing in place
+      this.hopTime = (this.hopTime + dt) % this.hop.airTime; // happy bouncing in place
     }
 
+    if (this.state === 'hopping' || this.state === 'sliding') this.collectFish();
     this.drawPip(dt);
     this.updateCamera(dt);
   }
@@ -168,22 +296,25 @@ class LevelScene extends Phaser.Scene {
   updateHop(dt) {
     // Steering left and right.
     const steer = this.readSteering();
-    let moveX = 0;
+    let moveX;
     if (steer.targetX !== undefined) {
       const diff = steer.targetX - this.pipX;
       moveX = Math.sign(diff) * Math.min(Math.abs(diff), T.STEER_SPEED * dt);
     } else {
       moveX = steer.dir * T.STEER_SPEED * dt;
     }
+    moveX += this.windPush * dt; // gusts push Pip sideways
     this.pipX = Phaser.Math.Clamp(this.pipX + moveX, T.EDGE_PADDING, T.GAME_WIDTH - T.EDGE_PADDING);
+    this.sideSpeed = moveX / dt; // remembered for sliding on slippery ice
 
     // Moving forward (up the screen). The speed is set so a whole hop covers the chosen distance.
-    this.forwardSpeed = this.readHopDistance() / T.AIR_TIME;
-    const step = Math.min(dt, T.AIR_TIME - this.hopTime);
+    const distance = this.hop.distance || this.readHopDistance();
+    this.forwardSpeed = distance / this.hop.airTime;
+    const step = Math.min(dt, this.hop.airTime - this.hopTime);
     this.pipY -= this.forwardSpeed * step;
     this.hopTime += dt;
 
-    if (this.hopTime >= T.AIR_TIME) this.land();
+    if (this.hopTime >= this.hop.airTime) this.land();
   }
 
   land() {
@@ -195,32 +326,176 @@ class LevelScene extends Phaser.Scene {
 
     this.squashTimer = T.SQUASH_TIME;
     this.hopTime = 0;
+    this.hop = this.normalHop();
     this.bestFloe = Math.max(this.bestFloe, floe.index);
 
     if (floe.isCheckpoint && floe.index > this.checkpointIndex) {
       this.checkpointIndex = floe.index;
       this.flashBanner('Checkpoint!');
     }
+
     if (floe.isHome) {
-      this.state = 'home';
-      this.pipX = floe.x;
-      this.pipY = floe.y;
-      this.banner.setText('Home! Level 1 done').setAlpha(1);
+      this.reachHome(floe);
+    } else if (floe.type === 'melt') {
+      if (floe.meltTimer === null) floe.meltTimer = 0;   // starts the countdown
+    } else if (floe.type === 'slip') {
+      this.startSlide(floe);
+    } else if (floe.type === 'whale') {
+      this.launchFromWhale(floe);
     }
     this.updateHud();
   }
 
   // A landing counts if Pip's centre is inside the floe's oval, plus a small forgiving margin.
+  // If two floes overlap, the nearest one wins. Sunk floes don't count.
   floeUnderPip() {
+    let best = null, bestScore = Infinity;
     for (const f of this.floes) {
-      const dx = (this.pipX - f.x) / (f.rx + T.LANDING_MARGIN);
-      const dy = (this.pipY - f.y) / (f.ry + T.LANDING_MARGIN);
-      if (dx * dx + dy * dy <= 1) return f;
+      if (f.sunk) continue;
+      const dx = (this.pipX - f.x) / (f.rx * f.size + T.LANDING_MARGIN);
+      const dy = (this.pipY - f.y) / (f.ry * f.size + T.LANDING_MARGIN);
+      const score = dx * dx + dy * dy;
+      if (score <= 1 && score < bestScore) { best = f; bestScore = score; }
     }
-    return null;
+    return best;
   }
 
-  // ---------- Missing a floe ----------
+  normalHop() {
+    return { airTime: T.AIR_TIME, peakScale: T.PEAK_SCALE, distance: null };
+  }
+
+  // ======================================================
+  //  Mechanics
+  // ======================================================
+
+  // --- Melting: shrinks for MELT_DELAY seconds after landing, then sinks. ---
+  updateMelting(dt) {
+    for (const f of this.floes) {
+      if (f.meltTimer === null || f.sunk) continue;
+      f.meltTimer += dt;
+      if (f.meltTimer < T.MELT_DELAY) {
+        f.size = 1 - (1 - T.MELT_SHRINK) * (f.meltTimer / T.MELT_DELAY);
+        f.view.setScale(f.size);
+        f.view.x = f.x + Math.sin(f.meltTimer * 40) * 1.5 * (f.meltTimer / T.MELT_DELAY); // wobble
+      } else {
+        const p = Math.min((f.meltTimer - T.MELT_DELAY) / T.MELT_SINK_TIME, 1);
+        f.view.setScale(T.MELT_SHRINK * (1 - 0.4 * p)).setAlpha(1 - p);
+        f.size = T.MELT_SHRINK * (1 - p);
+        if (p >= 1) {
+          f.sunk = true;
+          f.view.setVisible(false);
+        }
+      }
+    }
+  }
+
+  resetMelting() {
+    for (const f of this.floes) {
+      f.meltTimer = null;
+      f.size = 1;
+      f.sunk = false;
+      f.view.setVisible(true).setAlpha(1).setScale(1);
+      f.view.x = f.x;
+    }
+  }
+
+  // --- Slippery: Pip slides sideways for a moment before the next hop. ---
+  startSlide(floe) {
+    let dir = Math.sign(this.sideSpeed || 0);
+    if (dir === 0) dir = floe.index % 2 === 0 ? 1 : -1;
+    const speed = Math.max(Math.abs(this.sideSpeed || 0) * T.SLIDE_FACTOR, T.SLIDE_MIN_SPEED);
+    this.slideSpeed = dir * speed;
+    this.slideTimer = 0;
+    this.state = 'sliding';
+  }
+
+  updateSlide(dt) {
+    const slowDown = 1 - this.slideTimer / T.SLIDE_TIME;   // slide fades out
+    this.pipX += this.slideSpeed * slowDown * dt;
+    this.slideTimer += dt;
+    if (!this.floeUnderPip()) {
+      this.splash();                                        // slid off the edge
+    } else if (this.slideTimer >= T.SLIDE_TIME) {
+      this.hopTime = 0;
+      this.state = 'hopping';
+    }
+  }
+
+  // --- Wind: in windy stretches, gusts go calm → warning lines → blowing. ---
+  updateWind(dt) {
+    const zone = this.windZones.find((z) => this.pipY >= z.top && this.pipY <= z.bottom) || null;
+    if (zone !== this.currentZone) {
+      this.currentZone = zone;
+      this.windClock = 0;   // every new stretch starts calm, so the first gust is never a surprise
+    }
+
+    let phase = 'none';
+    if (zone && this.state !== 'home') {
+      this.windClock += dt;
+      const cycle = T.GUST_CALM_TIME + T.GUST_WARNING_TIME + T.GUST_BLOW_TIME;
+      const t = this.windClock % cycle;
+      phase = t < T.GUST_CALM_TIME ? 'calm' : t < T.GUST_CALM_TIME + T.GUST_WARNING_TIME ? 'warning' : 'blowing';
+    }
+    this.windPhase = phase;
+    this.windPush = phase === 'blowing' ? zone.dir * T.WIND_PUSH : 0;
+
+    // Wind lines: faint and slow as a warning, bold and fast while blowing.
+    const look = { none: [0, 0, 60], calm: [0, 0, 60], warning: [0.3, 220, 50], blowing: [0.7, 1100, 130] }[phase];
+    const dir = zone ? zone.dir : 1;
+    for (const line of this.windLines) {
+      line.alpha += (look[0] - line.alpha) * Math.min(dt * 8, 1);
+      if (line.width !== look[2]) line.setSize(look[2], 3);
+      line.x += dir * look[1] * line.speedJitter * dt;
+      if (line.x > T.GAME_WIDTH + 80) line.x = -80;
+      if (line.x < -80) line.x = T.GAME_WIDTH + 80;
+    }
+  }
+
+  // --- Whale: landing on a whale launches Pip across a wide gap. ---
+  launchFromWhale(whale) {
+    this.hop = { airTime: T.WHALE_AIR_TIME, peakScale: T.WHALE_PEAK_SCALE, distance: T.WHALE_DISTANCE };
+    // A spout of water from the blowhole.
+    for (let i = 0; i < 8; i++) {
+      const drop = this.add.circle(whale.x, whale.y - whale.ry * 0.9, 6, COLOURS.splash);
+      this.tweens.add({
+        targets: drop, x: whale.x + (i - 3.5) * 14, y: whale.y - whale.ry - 60 - (i % 3) * 15,
+        alpha: 0, scale: 0.3, duration: 600, ease: 'Quad.easeOut', onComplete: () => drop.destroy()
+      });
+    }
+    this.flashBanner('Whee!');
+  }
+
+  // --- Fish: collected when Pip passes close by. ---
+  collectFish() {
+    for (const f of this.fish) {
+      if (f.got) continue;
+      if (Phaser.Math.Distance.Between(this.pipX, this.pipY, f.x, f.y) <= T.FISH_PICKUP_RADIUS) {
+        f.got = true;
+        this.fishCount++;
+        this.tweens.killTweensOf(f.view);
+        this.tweens.add({ targets: f.view, y: f.view.y - 50, alpha: 0, scale: 1.5, duration: 400, onComplete: () => f.view.setVisible(false) });
+        this.updateHud();
+      }
+    }
+  }
+
+  // --- Home: the family is waiting. ---
+  reachHome(floe) {
+    this.state = 'home';
+    this.pipX = floe.x;
+    this.pipY = floe.y;
+    this.family.forEach((p, i) => {
+      this.tweens.add({ targets: p, y: p.y - 22, duration: 220, delay: i * 120, yoyo: true, repeat: 5, ease: 'Quad.easeOut' });
+    });
+    const next = this.levelNumber < LEVEL_COUNT ? `Press ${this.levelNumber + 1} for the next level` : 'Pip is home at last!';
+    this.banner.setText(`Home! Level ${this.levelNumber} done`).setAlpha(1);
+    this.subBanner.setText(`Fish: ${this.fishCount} / ${this.fish.length}\n${next}`).setAlpha(1);
+    this.tweens.killTweensOf([this.banner, this.subBanner]);
+  }
+
+  // ======================================================
+  //  Missing a floe
+  // ======================================================
 
   splash() {
     this.state = 'splash';
@@ -247,6 +522,7 @@ class LevelScene extends Phaser.Scene {
     }
 
     this.time.delayedCall(T.RESPAWN_DELAY * 1000, () => {
+      this.resetMelting();   // melted floes come back, so the level can always be finished
       this.placePipOn(this.floes[this.checkpointIndex]);
       this.pip.setVisible(true).setAlpha(0);
       this.shadow.setVisible(true);
@@ -259,23 +535,29 @@ class LevelScene extends Phaser.Scene {
     this.pipX = floe.x;
     this.pipY = floe.y;
     this.hopTime = 0;
+    this.hop = this.normalHop();
     this.forwardSpeed = T.HOP_DISTANCE / T.AIR_TIME;
+    this.sideSpeed = 0;
     this.state = 'hopping';
   }
 
-  // ---------- Drawing Pip, shadow, marker and camera ----------
+  // ======================================================
+  //  Drawing Pip, shadow, marker and camera
+  // ======================================================
 
   drawPip(dt) {
-    // height goes 0 → 1 → 0 over one hop (a smooth arc).
-    const phase = this.hopTime / T.AIR_TIME;
+    // height goes 0 → 1 → 0 over one hop (a smooth arc). Pip is on the ice while sliding.
+    const phase = this.state === 'sliding' ? 0 : this.hopTime / this.hop.airTime;
     const height = Math.sin(Math.PI * Phaser.Math.Clamp(phase, 0, 1));
-    const size = 1 + (T.PEAK_SCALE - 1) * height;
+    const size = 1 + (this.hop.peakScale - 1) * height;
 
     // Stretch while moving fast up or down, squash right after landing.
     let sx = 1, sy = 1;
-    const speed = Math.abs(Math.cos(Math.PI * phase));
-    sx -= T.STRETCH_AMOUNT * 0.5 * speed;
-    sy += T.STRETCH_AMOUNT * speed;
+    if (this.state !== 'sliding') {
+      const speed = Math.abs(Math.cos(Math.PI * phase));
+      sx -= T.STRETCH_AMOUNT * 0.5 * speed;
+      sy += T.STRETCH_AMOUNT * speed;
+    }
     if (this.squashTimer > 0) {
       this.squashTimer -= dt;
       const k = Math.max(this.squashTimer, 0) / T.SQUASH_TIME;
@@ -283,18 +565,19 @@ class LevelScene extends Phaser.Scene {
       sy = 1 - T.SQUASH_AMOUNT * k;
     }
 
-    this.pip.setPosition(this.pipX, this.pipY - T.PEAK_LIFT * height);
+    this.pip.setPosition(this.pipX, this.pipY - T.PEAK_LIFT * height * (this.hop.peakScale / T.PEAK_SCALE));
     this.pip.setScale(size * sx, size * sy);
 
     // Shadow stays on the ice/water and shrinks as Pip goes higher.
     this.shadow.setPosition(this.pipX, this.pipY + T.PIP_RADIUS * 0.3);
     this.shadow.setScale(1 - 0.4 * height).setAlpha(T.SHADOW_ALPHA * (1 - 0.5 * height));
 
-    // Landing marker: where Pip will land if nothing changes.
+    // Landing marker: where Pip will land if nothing changes (including the wind right now).
     if (this.state === 'hopping') {
-      const timeLeft = Math.max(T.AIR_TIME - this.hopTime, 0);
-      this.marker.setPosition(this.pipX, this.pipY - this.forwardSpeed * timeLeft).setVisible(true);
-    } else if (this.state === 'home') {
+      const timeLeft = Math.max(this.hop.airTime - this.hopTime, 0);
+      const driftX = Phaser.Math.Clamp(this.pipX + this.windPush * timeLeft, T.EDGE_PADDING, T.GAME_WIDTH - T.EDGE_PADDING);
+      this.marker.setPosition(driftX, this.pipY - this.forwardSpeed * timeLeft).setVisible(true);
+    } else if (this.state === 'sliding' || this.state === 'home') {
       this.marker.setVisible(false);
     }
   }
@@ -307,14 +590,20 @@ class LevelScene extends Phaser.Scene {
     cam.scrollY += (target - cam.scrollY) * blend;
   }
 
-  // ---------- Text ----------
+  // ======================================================
+  //  Text
+  // ======================================================
 
   updateHud() {
-    this.hud.setText(`Floe ${this.bestFloe + 1} / ${this.floes.length}`);
+    this.hud.setText(
+      `Level ${this.levelNumber}   Floe ${this.bestFloe + 1} / ${this.floes.length}   Fish ${this.fishCount} / ${this.fish.length}`);
   }
 
   flashBanner(message) {
+    if (this.state === 'home') return;
+    this.tweens.killTweensOf(this.banner);
     this.banner.setText(message).setAlpha(1);
-    this.tweens.add({ targets: this.banner, alpha: 0, delay: 800, duration: 400 });
+    this.subBanner.setAlpha(0);
+    this.tweens.add({ targets: this.banner, alpha: 0, delay: 700, duration: 400 });
   }
 }
