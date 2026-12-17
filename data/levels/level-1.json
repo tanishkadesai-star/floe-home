@@ -1,0 +1,26 @@
+{
+  "_help": "Each floe has x = left-to-right position (0 to 1280, 640 is the middle) and y = how far up from the start, in pixels. The first floe is the start, the last floe is home. Checkpoints are set by CHECKPOINT_EVERY in src/tuning.js.",
+  "name": "First Hop",
+  "floes": [
+    { "x": 640, "y": 0 },
+    { "x": 640, "y": 220 },
+    { "x": 680, "y": 440 },
+    { "x": 620, "y": 660 },
+    { "x": 600, "y": 880 },
+    { "x": 640, "y": 1140 },
+    { "x": 700, "y": 1360 },
+    { "x": 660, "y": 1540 },
+    { "x": 620, "y": 1760 },
+    { "x": 580, "y": 1980 },
+    { "x": 620, "y": 2220 },
+    { "x": 660, "y": 2440 },
+    { "x": 700, "y": 2720 },
+    { "x": 680, "y": 2940 },
+    { "x": 640, "y": 3140 },
+    { "x": 600, "y": 3360 },
+    { "x": 640, "y": 3580 },
+    { "x": 680, "y": 3840 },
+    { "x": 660, "y": 4060 },
+    { "x": 640, "y": 4300 }
+  ]
+}
