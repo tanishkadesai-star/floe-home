@@ -4,30 +4,7 @@
 
 const T = TUNING;
 const LEVEL_COUNT = 5;
-
-const COLOURS = {
-  sea: 0x1e6fb8,
-  wave: 0x4a90d0,
-  floe: 0xffffff,
-  floeEdge: 0xcfe6f7,
-  melt: 0xe2f1ff,         // melting ice is a little blue...
-  crack: 0x8fb8de,        // ...with cracks
-  slip: 0xeefeff,         // slippery ice is shiny...
-  shine: 0x9fe8ff,        // ...with shine stripes
-  whale: 0x34465c,
-  whaleBelly: 0x8aa0b8,
-  checkpoint: 0xff8a3d,   // orange flag on checkpoint floes
-  home: 0xffd23f,         // yellow ring on the last floe
-  pip: 0x2b2b3a,
-  white: 0xffffff,
-  shadow: 0x000000,
-  marker: 0x0b2a4a,       // dark, so it shows on both ice and water
-  splash: 0xdff3ff,
-  fish: 0xff9f43,
-  wind: 0xffffff
-};
-
-const TEXT_STYLE = { fontFamily: 'Arial', color: '#ffffff', stroke: '#0b2a4a' };
+// Colours, text style and buttons are shared with the menus: see src/ui.js.
 
 class LevelScene extends Phaser.Scene {
   constructor() {
@@ -92,6 +69,7 @@ class LevelScene extends Phaser.Scene {
     this.checkpointIndex = 0;
     this.bestFloe = 0;
     this.fishCount = 0;
+    this.misses = 0;
     this.squashTimer = 0;
     this.windClock = 0;
     this.currentZone = null;
@@ -202,8 +180,12 @@ class LevelScene extends Phaser.Scene {
   createText() {
     this.hud = this.add.text(24, 20, '', { ...TEXT_STYLE, fontSize: '30px', strokeThickness: 6 }).setScrollFactor(0);
     this.controlsHint = this.add.text(T.GAME_WIDTH / 2, T.GAME_HEIGHT - 36,
-      'A / D  steer      W  hop far      S  hop short      or drag      1-5  level',
+      'A / D  steer      W  far      S  short      or drag      Esc  pause      R  restart',
       { ...TEXT_STYLE, fontSize: '24px', strokeThickness: 5 }).setOrigin(0.5).setScrollFactor(0);
+    // Pause button for mouse and touch (Esc does the same).
+    // Scroll factor 0 on the button AND its parts, so its picture and its clickable area both stay on screen.
+    const pauseButton = UI.button(this, T.GAME_WIDTH - 60, 50, 'II', () => this.pause(), { width: 76, height: 64, main: false });
+    [pauseButton, ...pauseButton.list].forEach((part) => part.setScrollFactor(0));
     this.banner = this.add.text(T.GAME_WIDTH / 2, T.GAME_HEIGHT / 2 - 120, '',
       { ...TEXT_STYLE, fontSize: '60px', fontStyle: 'bold', strokeThickness: 10, align: 'center' })
       .setOrigin(0.5).setScrollFactor(0);
@@ -226,17 +208,39 @@ class LevelScene extends Phaser.Scene {
     this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT');
     this.drag = null;
 
-    this.input.on('pointerdown', (p) => {
+    this.input.on('pointerdown', (p, over) => {
+      if (over.length > 0) return;   // pressing a button (like pause) isn't a drag
       this.drag = { startX: p.x, startY: p.y, pipStartX: this.pipX };
     });
     this.input.on('pointerup', () => { this.drag = null; });
     this.input.on('pointerupoutside', () => { this.drag = null; });
 
-    // Keys 1 to 5 jump straight to a level (for testing and the demo).
     this.input.keyboard.on('keydown', (event) => {
+      // Keys 1 to 5 jump straight to a level (for testing and the demo).
       const n = Number(event.key);
-      if (Number.isInteger(n) && n >= 1 && n <= LEVEL_COUNT) this.scene.restart({ level: n });
+      if (Number.isInteger(n) && n >= 1 && n <= LEVEL_COUNT) this.goToLevel(n);
+      // Once Pip is home, the "level complete" screen handles Esc and R.
+      if (this.state === 'home') return;
+      if (event.key === 'Escape') this.pause();
+      if (event.key === 'r' || event.key === 'R') this.goToLevel(this.levelNumber);
     });
+  }
+
+  pause() {
+    if (this.state === 'home') return;
+    this.drag = null;
+    this.tweens.killTweensOf([this.banner, this.subBanner]);   // hide the intro text behind the menu
+    this.banner.setAlpha(0);
+    this.subBanner.setAlpha(0);
+    this.scene.launch('PauseScene', { level: this.levelNumber });
+    this.scene.pause();
+  }
+
+  // Start (or restart) a level, closing any menu that is open on top.
+  goToLevel(n) {
+    this.scene.stop('CompleteScene');
+    this.scene.stop('PauseScene');
+    this.scene.restart({ level: n });
   }
 
   // Which way to steer: -1 left, 0 none, 1 right. Or a target x while dragging.
@@ -487,10 +491,20 @@ class LevelScene extends Phaser.Scene {
     this.family.forEach((p, i) => {
       this.tweens.add({ targets: p, y: p.y - 22, duration: 220, delay: i * 120, yoyo: true, repeat: 5, ease: 'Quad.easeOut' });
     });
-    const next = this.levelNumber < LEVEL_COUNT ? `Press ${this.levelNumber + 1} for the next level` : 'Pip is home at last!';
-    this.banner.setText(`Home! Level ${this.levelNumber} done`).setAlpha(1);
-    this.subBanner.setText(`Fish: ${this.fishCount} / ${this.fish.length}\n${next}`).setAlpha(1);
     this.tweens.killTweensOf([this.banner, this.subBanner]);
+    this.banner.setText('Home!').setAlpha(1);
+    this.subBanner.setAlpha(0);
+
+    // Work out the stars, save them, then show the "level complete" screen.
+    const result = Progress.starsFor(this.fishCount, this.fish.length, this.misses);
+    const { newBest } = Progress.recordFinish(this.levelNumber, result.stars, this.fishCount);
+    this.time.delayedCall(T.COMPLETE_SCREEN_DELAY * 1000, () => {
+      this.banner.setAlpha(0);
+      this.scene.launch('CompleteScene', {
+        level: this.levelNumber, fish: this.fishCount, fishTotal: this.fish.length,
+        misses: this.misses, newBest, ...result
+      });
+    });
   }
 
   // ======================================================
@@ -499,6 +513,7 @@ class LevelScene extends Phaser.Scene {
 
   splash() {
     this.state = 'splash';
+    this.misses++;
     this.pip.setVisible(false);
     this.shadow.setVisible(false);
     this.marker.setVisible(false);

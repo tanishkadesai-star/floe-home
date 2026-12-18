@@ -55,6 +55,48 @@ check('wind is weaker than steering, so Pip can fight a gust', T.WIND_PUSH < T.S
 check('a whale launches further than a long hop', T.WHALE_DISTANCE > T.HOP_DISTANCE_LONG);
 check('gusts warn before they blow', T.GUST_WARNING_TIME > 0);
 
+// ---------- Screens are all loaded, in the right order ----------
+const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
+for (const f of ['ui.js', 'progress.js', 'title-scene.js', 'level-select-scene.js', 'level-scene.js', 'pause-scene.js', 'complete-scene.js']) {
+  check(`index.html loads src/${f}`, scripts.includes(`src/${f}`));
+}
+check('main.js is loaded last', scripts[scripts.length - 1] === 'src/main.js');
+check('tuning.js and ui.js load before the screens',
+  scripts.indexOf('src/ui.js') > scripts.indexOf('src/tuning.js') && scripts.indexOf('src/ui.js') < scripts.indexOf('src/title-scene.js'));
+check('the game opens on the title screen', /scene:\s*\[\s*TitleScene/.test(read('src/main.js')));
+check('Esc pauses and R restarts in a level', /'Escape'/.test(read('src/level-scene.js')) && /'r'/.test(read('src/level-scene.js')));
+
+// ---------- Stars and saving (PRD: progress survives a page refresh) ----------
+// A pretend browser storage, so we can test saving without a browser.
+function makeBrowser(storage) {
+  const localStorage = {
+    getItem: (k) => (k in storage ? storage[k] : null),
+    setItem: (k, v) => { storage[k] = String(v); }
+  };
+  const ctx = vm.createContext({ localStorage });
+  vm.runInContext(read('src/tuning.js') + '\n' + read('src/progress.js') + '\n;this.Progress = Progress;', ctx);
+  ctx.Progress.load();
+  return ctx.Progress;
+}
+const storage = {};
+let P = makeBrowser(storage);
+check('70% of 9 fish is 7 (rounded up)', P.fishNeeded(9) === 7);
+check('70% of 10 fish is exactly 7', P.fishNeeded(10) === 7);
+check('finishing with all fish and no splashes = 3 stars', P.starsFor(9, 9, 0).stars === 3);
+check('finishing with 70% fish and no splashes = 3 stars', P.starsFor(7, 9, 0).stars === 3);
+check('too few fish, no splashes = 2 stars', P.starsFor(6, 9, 0).stars === 2);
+check('all fish but one splash = 2 stars', P.starsFor(9, 9, 1).stars === 2);
+check('just finishing = 1 star', P.starsFor(0, 9, 3).stars === 1);
+check('a new game has no stars and no fish', P.bestStars(1) === 0 && P.data.totalFish === 0);
+P.recordFinish(1, 2, 7);
+const second = P.recordFinish(1, 1, 3);
+check('a worse result never lowers your best stars', P.bestStars(1) === 2 && second.newBest === false);
+check('fish from every finished level are added up', P.data.totalFish === 10);
+P = makeBrowser(storage);   // like refreshing the page
+check('stars and fish are still there after a refresh', P.bestStars(1) === 2 && P.data.totalFish === 10);
+P = makeBrowser({ 'floe-home-progress-v1': '{broken' });
+check('damaged saved data starts a fresh game instead of crashing', P.bestStars(1) === 0 && P.data.totalFish === 0);
+
 // ---------- Levels (see tests/check-levels.mjs) ----------
 for (let n = 1; n <= 5; n++) check(`data/levels/level-${n}.json exists`, existsSync(join(root, `data/levels/level-${n}.json`)));
 checkLevels(T, (p) => JSON.parse(read(p)), check);
