@@ -71,32 +71,7 @@ export function checkLevels(T, readJson, check) {
       wind.every((w) => ['left', 'right'].includes(w.direction) && w.from < w.to));
 
     // --- Every floe can be reached from the one before ---
-    for (let j = 1; j < floes.length; j++) {
-      const a = floes[j - 1], b = floes[j];
-      const gap = b.y - a.y;
-      const side = Math.abs(b.x - a.x);
-      const landY = (b.width * T.FLOE_DEPTH_RATIO) / 2 + T.LANDING_MARGIN; // forgiving reach up/down
-      const landX = b.width / 2 + T.LANDING_MARGIN;                         // forgiving reach left/right
-      const windy = wind.some((w) => w.from <= b.y && w.to >= a.y);
-      const steer = T.STEER_SPEED - (windy ? T.WIND_PUSH : 0);
-
-      if (a.type === 'whale') {
-        if (Math.abs(gap - T.WHALE_DISTANCE) > landY)
-          note(`floe ${j + 1} is ${gap} px after a whale, but whales launch ${T.WHALE_DISTANCE} px`);
-        if (side > steer * T.WHALE_AIR_TIME + landX)
-          note(`floe ${j + 1} is too far sideways (${side} px) after a whale`);
-      } else {
-        if (gap < T.HOP_DISTANCE_SHORT - landY)
-          note(`floe ${j + 1} is too close (${gap} px) – even a short hop overshoots it`);
-        if (gap > T.HOP_DISTANCE_LONG + landY)
-          note(`floe ${j + 1} is too far (${gap} px) – even a long hop falls short`);
-        if (side > steer * T.AIR_TIME + landX)
-          note(`floe ${j + 1} is too far sideways (${side} px)${windy ? ' in wind' : ''}`);
-      }
-      // A whale's gap must really need the whale (a long hop can't do it).
-      if (a.type === 'whale' && gap <= T.HOP_DISTANCE_LONG + landY)
-        note(`the gap after the whale at floe ${j} is small enough to hop without the whale`);
-    }
+    reachabilityProblems(T, level, 1).forEach(note);
     check(say('every floe can be reached from the one before'), problems.length === 0);
 
     // --- Fish ---
@@ -111,4 +86,43 @@ export function checkLevels(T, readJson, check) {
     });
     check(say('every fish sits on or near the path'), fish.every(nearPath));
   });
+}
+
+// Every floe can be reached from the one before. widthScale lets us test the AI's limits:
+// 0.85 = every floe 85% of its normal width, 1.25 = 125%. Returns a list of problems (empty = all good).
+export function reachabilityProblems(T, level, widthScale = 1) {
+  const problems = [];
+  const floes = level.floes.map((f) => ({ ...f, width: f.width * widthScale }));
+  const wind = level.wind || [];
+  for (let j = 1; j < floes.length; j++) {
+    const a = floes[j - 1], b = floes[j];
+    const gap = b.y - a.y;
+    const side = Math.abs(b.x - a.x);
+    const landY = (b.width * T.FLOE_DEPTH_RATIO) / 2 + T.LANDING_MARGIN; // forgiving reach up/down
+    const landX = b.width / 2 + T.LANDING_MARGIN;                         // forgiving reach left/right
+    const windy = wind.some((w) => w.from <= b.y && w.to >= a.y);
+    const steer = T.STEER_SPEED - (windy ? T.WIND_PUSH : 0);
+
+    if (a.type === 'whale') {
+      if (Math.abs(gap - T.WHALE_DISTANCE) > landY)
+        problems.push(`floe ${j + 1} is ${gap} px after a whale, but whales launch ${T.WHALE_DISTANCE} px`);
+      if (side > steer * T.WHALE_AIR_TIME + landX)
+        problems.push(`floe ${j + 1} is too far sideways (${side} px) after a whale`);
+    } else {
+      if (gap < T.HOP_DISTANCE_SHORT - landY)
+        problems.push(`floe ${j + 1} is too close (${gap} px) – even a short hop overshoots it`);
+      if (gap > T.HOP_DISTANCE_LONG + landY)
+        problems.push(`floe ${j + 1} is too far (${gap} px) – even a long hop falls short`);
+      if (side > steer * T.AIR_TIME + landX)
+        problems.push(`floe ${j + 1} is too far sideways (${side} px)${windy ? ' in wind' : ''}`);
+    }
+    // A whale's gap must really need the whale (a long hop can't do it).
+    if (a.type === 'whale' && gap <= T.HOP_DISTANCE_LONG + landY)
+      problems.push(`the gap after the whale at floe ${j} is small enough to hop without the whale`);
+    // Bigger floes must not touch each other, or a landing could count on the wrong floe.
+    const aDepth = (a.width * T.FLOE_DEPTH_RATIO) / 2;
+    if (aDepth + (b.width * T.FLOE_DEPTH_RATIO) / 2 >= gap)
+      problems.push(`floes ${j} and ${j + 1} overlap`);
+  }
+  return problems;
 }

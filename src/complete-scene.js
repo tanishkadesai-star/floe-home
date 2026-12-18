@@ -46,16 +46,19 @@ class CompleteScene extends Phaser.Scene {
     // Buttons. Keys: Enter = next level, R = play again, Esc = levels.
     if (isLast) {
       UI.button(this, cx - 170, 545, 'Levels  (Enter)', () => this.levels(), { width: 320, fontSize: 30 });
-      UI.button(this, cx + 170, 545, 'Play again  (R)', () => this.play(r.level), { width: 320, fontSize: 30, main: false });
+      UI.button(this, cx + 170, 545, 'Play again  (R)', () => { AdaptiveAI.reset(); this.play(r.level); }, { width: 320, fontSize: 30, main: false });
     } else {
       UI.button(this, cx - 250, 545, 'Next  (Enter)', () => this.play(r.level + 1), { width: 240, fontSize: 30 });
-      UI.button(this, cx, 545, 'Again  (R)', () => this.play(r.level), { width: 240, fontSize: 30, main: false });
+      UI.button(this, cx, 545, 'Again  (R)', () => { AdaptiveAI.reset(); this.play(r.level); }, { width: 240, fontSize: 30, main: false });
       UI.button(this, cx + 250, 545, 'Levels  (Esc)', () => this.levels(), { width: 240, fontSize: 30, main: false });
     }
 
     this.input.keyboard.on('keydown', (e) => {
       if (e.key === 'Enter') isLast ? this.levels() : this.play(r.level + 1);
-      if (e.key === 'r' || e.key === 'R') this.play(r.level);
+      if (e.key === 'r' || e.key === 'R') {
+        AdaptiveAI.reset();   // a reset (R) starts the AI from its default weights
+        this.play(r.level);
+      }
       if (e.key === 'Escape') this.levels();
     });
   }

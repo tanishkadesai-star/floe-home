@@ -31,6 +31,7 @@ class PauseScene extends Phaser.Scene {
 
   restart() {
     // Starting the level from here closes this menu and restarts the level.
+    AdaptiveAI.reset();   // a reset (R) starts the AI from its default weights
     this.scene.start('LevelScene', { level: this.levelNumber });
   }
 

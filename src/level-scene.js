@@ -41,6 +41,8 @@ class LevelScene extends Phaser.Scene {
         isHome: index === last,
         meltTimer: null,  // starts counting when Pip lands on a melting floe
         size: 1,          // shrinks while melting
+        aiScale: 1,       // width set by the adaptive AI (0.85 to 1.25), fixed once the floe is on screen
+        meltDelay: T.MELT_DELAY, // melt time, also set by the adaptive AI
         sunk: false
       };
     });
@@ -137,7 +139,8 @@ class LevelScene extends Phaser.Scene {
       f.view = this.add.container(f.x, f.y, parts);
       if (f.type === 'whale') {
         // Whales gently bob so they look alive.
-        this.tweens.add({ targets: f.view, scale: 1.04, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+        // (Bobbing up and down, not growing, so it doesn't fight the AI's floe size.)
+        this.tweens.add({ targets: f.view, y: f.y - 4, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
       }
     }
   }
@@ -192,6 +195,22 @@ class LevelScene extends Phaser.Scene {
     this.subBanner = this.add.text(T.GAME_WIDTH / 2, T.GAME_HEIGHT / 2 - 50, '',
       { ...TEXT_STYLE, fontSize: '32px', strokeThickness: 6, align: 'center' })
       .setOrigin(0.5).setScrollFactor(0);
+
+    // Friendly message when the AI changes the ice ("Pip's ice got steadier").
+    this.aiToast = this.add.text(T.GAME_WIDTH / 2, 92, '',
+      { ...TEXT_STYLE, fontSize: '30px', fontStyle: 'bold', strokeThickness: 6, color: '#ffe680' })
+      .setOrigin(0.5).setScrollFactor(0).setAlpha(0);
+
+    // F1 panel: what the AI is thinking. Stays open across levels until F1 is pressed again.
+    this.aiPanelBg = this.add.rectangle(T.GAME_WIDTH - 20, 100, 580, 400, COLOURS.night, 0.88)
+      .setOrigin(1, 0).setStrokeStyle(3, COLOURS.home);
+    this.aiPanelText = this.add.text(T.GAME_WIDTH - 584, 116, '',
+      { fontFamily: 'Consolas, "Courier New", monospace', fontSize: '19px', color: '#ffffff', lineSpacing: 3 });
+    this.aiPanelAction = this.add.text(T.GAME_WIDTH - 584, 0, '',
+      { fontFamily: 'Arial', fontSize: '20px', color: '#ffe680', wordWrap: { width: 544 } });
+    this.aiPanel = this.add.container(0, 0, [this.aiPanelBg, this.aiPanelText, this.aiPanelAction])
+      .setScrollFactor(0).setVisible(!!AdaptiveAI.panelOpen);
+    [this.aiPanelBg, this.aiPanelText, this.aiPanelAction].forEach((part) => part.setScrollFactor(0));
   }
 
   showIntro() {
@@ -215,14 +234,19 @@ class LevelScene extends Phaser.Scene {
     this.input.on('pointerup', () => { this.drag = null; });
     this.input.on('pointerupoutside', () => { this.drag = null; });
 
+    this.input.keyboard.addCapture('F1');   // stop the browser opening its help page
     this.input.keyboard.on('keydown', (event) => {
+      if (event.key === 'F1') this.toggleAiPanel();
       // Keys 1 to 5 jump straight to a level (for testing and the demo).
       const n = Number(event.key);
       if (Number.isInteger(n) && n >= 1 && n <= LEVEL_COUNT) this.goToLevel(n);
       // Once Pip is home, the "level complete" screen handles Esc and R.
       if (this.state === 'home') return;
       if (event.key === 'Escape') this.pause();
-      if (event.key === 'r' || event.key === 'R') this.goToLevel(this.levelNumber);
+      if (event.key === 'r' || event.key === 'R') {
+        AdaptiveAI.reset();   // a reset starts the AI from its default weights
+        this.goToLevel(this.levelNumber);
+      }
     });
   }
 
@@ -338,16 +362,105 @@ class LevelScene extends Phaser.Scene {
       this.flashBanner('Checkpoint!');
     }
 
+    // Tell the AI the jump worked. (On slippery ice we wait: Pip might still slide off.)
+    if (floe.type !== 'slip') AdaptiveAI.afterJump(false);
+
     if (floe.isHome) {
       this.reachHome(floe);
     } else if (floe.type === 'melt') {
       if (floe.meltTimer === null) floe.meltTimer = 0;   // starts the countdown
+      this.beginJump();
     } else if (floe.type === 'slip') {
       this.startSlide(floe);
     } else if (floe.type === 'whale') {
       this.launchFromWhale(floe);
+      this.beginJump(true);
+    } else {
+      this.beginJump();
     }
     this.updateHud();
+  }
+
+  // ======================================================
+  //  Adaptive AI (the model itself is in src/adaptiveAi.js)
+  // ======================================================
+
+  // Called as Pip takes off: describe the jump to the AI, let it predict and adjust upcoming floes.
+  beginJump(fromWhale = false) {
+    const ahead = this.floes.filter((f) => !f.sunk && f.y < this.pipY - 60);
+    if (ahead.length === 0) return;
+    const target = fromWhale
+      ? ahead.reduce((a, b) => (Math.abs(b.y - (this.pipY - T.WHALE_DISTANCE)) < Math.abs(a.y - (this.pipY - T.WHALE_DISTANCE)) ? b : a))
+      : ahead[0];
+    const windy = this.windZones.some((z) => z.top <= this.pipY && z.bottom >= target.y);
+
+    const change = AdaptiveAI.beforeJump({
+      gap: this.pipY - target.y,
+      sideways: target.x - this.pipX,
+      floeWidth: target.rx * 2 * target.aiScale,
+      windy,
+      slippery: target.type === 'slip',
+      whale: fromWhale
+    });
+    this.applyAiToUpcomingFloes();
+    if (change) this.showAiMessage(change);
+    this.updateAiPanel();
+  }
+
+  // Only floes that are not on screen yet change size, so nothing shrinks or grows in front of the player.
+  applyAiToUpcomingFloes() {
+    const screenTop = Math.min(this.cameras.main.scrollY, this.pipY - T.CAMERA_PIP_SCREEN_Y);
+    for (const f of this.floes) {
+      const bottomEdge = f.y + f.ry * AI_RULES.MAX_SCALE + 20;
+      if (bottomEdge >= screenTop) continue;   // already visible (or behind Pip)
+      f.aiScale = AdaptiveAI.floeScale;
+      f.meltDelay = T.MELT_DELAY * AdaptiveAI.meltScale;
+      f.view.setScale(f.size * f.aiScale);
+    }
+  }
+
+  showAiMessage(change) {
+    // At most one message every few seconds, so it never gets in the way.
+    if (this.time.now - (this.lastAiMessageAt || -99999) < 4000) return;
+    this.lastAiMessageAt = this.time.now;
+    this.aiToast.setText(change === 'steadier' ? "Pip's ice got steadier" : "Pip's ice got a little trickier");
+    this.tweens.killTweensOf(this.aiToast);
+    this.aiToast.setAlpha(1);
+    this.tweens.add({ targets: this.aiToast, alpha: 0, delay: 1800, duration: 500 });
+  }
+
+  toggleAiPanel() {
+    AdaptiveAI.panelOpen = !AdaptiveAI.panelOpen;
+    this.aiPanel.setVisible(AdaptiveAI.panelOpen);
+    this.updateAiPanel();
+  }
+
+  updateAiPanel() {
+    if (!this.aiPanel || !AdaptiveAI.panelOpen) return;
+    const ai = AdaptiveAI;
+    const inputs = ai.lastInputs;
+    const pct = (v) => `${Math.round(v * 100)}%`;
+    const sign = (v) => (v >= 0 ? '+' : '-') + Math.abs(v).toFixed(2);
+    const lines = [
+      'AI: chance Pip misses the next jump   (F1 hides)',
+      '',
+      `Predicted miss chance:  ${ai.lastPrediction === null ? '-' : pct(ai.lastPrediction)}`,
+      '',
+      'Input             value   weight',
+      ...AI_INPUTS.map(({ key, label }) =>
+        `${label.padEnd(17)} ${inputs ? inputs[key].toFixed(2) : ' -  '}   ${sign(ai.weights[key])}`),
+      '',
+      `Floe size:  ${pct(ai.floeScale)} of normal (85%-125%)`,
+      `Melt time:  ${pct(ai.meltScale)} of normal`,
+      `Jumps learned from: ${ai.jumps}`,
+      '',
+      'Last action:'
+    ];
+    this.aiPanelText.setText(lines.join('\n'));
+    this.aiPanelAction.setText(ai.lastAction);
+    this.aiPanelAction.y = this.aiPanelText.y + this.aiPanelText.height + 2;
+    this.aiPanelBg.height = this.aiPanelText.height + this.aiPanelAction.height + 36;
+    this.aiPanelBg.setSize(this.aiPanelBg.width, this.aiPanelBg.height);
   }
 
   // A landing counts if Pip's centre is inside the floe's oval, plus a small forgiving margin.
@@ -356,8 +469,9 @@ class LevelScene extends Phaser.Scene {
     let best = null, bestScore = Infinity;
     for (const f of this.floes) {
       if (f.sunk) continue;
-      const dx = (this.pipX - f.x) / (f.rx * f.size + T.LANDING_MARGIN);
-      const dy = (this.pipY - f.y) / (f.ry * f.size + T.LANDING_MARGIN);
+      const scale = f.size * f.aiScale;
+      const dx = (this.pipX - f.x) / (f.rx * scale + T.LANDING_MARGIN);
+      const dy = (this.pipY - f.y) / (f.ry * scale + T.LANDING_MARGIN);
       const score = dx * dx + dy * dy;
       if (score <= 1 && score < bestScore) { best = f; bestScore = score; }
     }
@@ -377,13 +491,13 @@ class LevelScene extends Phaser.Scene {
     for (const f of this.floes) {
       if (f.meltTimer === null || f.sunk) continue;
       f.meltTimer += dt;
-      if (f.meltTimer < T.MELT_DELAY) {
-        f.size = 1 - (1 - T.MELT_SHRINK) * (f.meltTimer / T.MELT_DELAY);
-        f.view.setScale(f.size);
-        f.view.x = f.x + Math.sin(f.meltTimer * 40) * 1.5 * (f.meltTimer / T.MELT_DELAY); // wobble
+      if (f.meltTimer < f.meltDelay) {
+        f.size = 1 - (1 - T.MELT_SHRINK) * (f.meltTimer / f.meltDelay);
+        f.view.setScale(f.size * f.aiScale);
+        f.view.x = f.x + Math.sin(f.meltTimer * 40) * 1.5 * (f.meltTimer / f.meltDelay); // wobble
       } else {
-        const p = Math.min((f.meltTimer - T.MELT_DELAY) / T.MELT_SINK_TIME, 1);
-        f.view.setScale(T.MELT_SHRINK * (1 - 0.4 * p)).setAlpha(1 - p);
+        const p = Math.min((f.meltTimer - f.meltDelay) / T.MELT_SINK_TIME, 1);
+        f.view.setScale(T.MELT_SHRINK * (1 - 0.4 * p) * f.aiScale).setAlpha(1 - p);
         f.size = T.MELT_SHRINK * (1 - p);
         if (p >= 1) {
           f.sunk = true;
@@ -398,7 +512,7 @@ class LevelScene extends Phaser.Scene {
       f.meltTimer = null;
       f.size = 1;
       f.sunk = false;
-      f.view.setVisible(true).setAlpha(1).setScale(1);
+      f.view.setVisible(true).setAlpha(1).setScale(f.aiScale);
       f.view.x = f.x;
     }
   }
@@ -420,8 +534,10 @@ class LevelScene extends Phaser.Scene {
     if (!this.floeUnderPip()) {
       this.splash();                                        // slid off the edge
     } else if (this.slideTimer >= T.SLIDE_TIME) {
+      AdaptiveAI.afterJump(false);                          // stayed on: the jump worked
       this.hopTime = 0;
       this.state = 'hopping';
+      this.beginJump();
     }
   }
 
@@ -514,6 +630,8 @@ class LevelScene extends Phaser.Scene {
   splash() {
     this.state = 'splash';
     this.misses++;
+    AdaptiveAI.afterJump(true);   // tell the AI this jump was a miss
+    this.updateAiPanel();
     this.pip.setVisible(false);
     this.shadow.setVisible(false);
     this.marker.setVisible(false);
@@ -554,6 +672,7 @@ class LevelScene extends Phaser.Scene {
     this.forwardSpeed = T.HOP_DISTANCE / T.AIR_TIME;
     this.sideSpeed = 0;
     this.state = 'hopping';
+    this.beginJump();
   }
 
   // ======================================================
