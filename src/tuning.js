@@ -64,6 +64,10 @@ const TUNING = Object.freeze({
   // --- Fish ---
   FISH_PICKUP_RADIUS: 45,      // Pip collects a fish when this close to it, in pixels.
 
+  // --- Stars ---
+  STAR_FISH_SHARE: 0.7,        // Share of a level's fish needed for the fish star (PRD: 70%).
+  COMPLETE_SCREEN_DELAY: 1.6,  // Seconds of family celebration before the "level complete" screen appears.
+
   // --- Camera ---
   CAMERA_PIP_SCREEN_Y: 500,    // Where Pip sits on screen, pixels from the top (720 tall, so 500 is in the lower third).
   CAMERA_SMOOTHING: 0.08,      // How quickly the camera catches up each frame (0.01 = lazy, 1 = instant).

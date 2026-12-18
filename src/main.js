@@ -1,5 +1,7 @@
 // Floe Home – starts the game.
-// The numbers come from src/tuning.js; the level code is in src/level-scene.js.
+// Numbers: src/tuning.js. Screens: title, level select, level, pause, level complete.
+
+Progress.load();   // read saved stars and fish from this browser
 
 window.floeHomeGame = new Phaser.Game({
   type: Phaser.AUTO,
@@ -11,5 +13,6 @@ window.floeHomeGame = new Phaser.Game({
     mode: Phaser.Scale.FIT,          // fit any window, keep the 16:9 shape
     autoCenter: Phaser.Scale.CENTER_BOTH
   },
-  scene: [LevelScene]
+  // The first scene in the list is the one that opens.
+  scene: [TitleScene, LevelSelectScene, LevelScene, PauseScene, CompleteScene]
 });
