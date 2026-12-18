@@ -22,7 +22,7 @@ const TUNING = Object.freeze({
   EDGE_PADDING: 40,            // Pip can't steer closer than this to the left or right edge.
 
   // --- Ice floes ---
-  FLOE_WIDTH: 150,             // Width of an ice floe in pixels (PRD: 150).
+  FLOE_WIDTH: 150,             // Normal floe width in pixels (PRD: 150). Used when a level file gives no width.
   FLOE_DEPTH_RATIO: 0.75,      // Floe height compared to its width (it's an oval seen from above).
   LANDING_MARGIN: 14,          // Forgiving extra pixels around a floe that still count as a landing.
 
@@ -39,6 +39,30 @@ const TUNING = Object.freeze({
   SQUASH_AMOUNT: 0.3,          // How flat and wide Pip squashes on landing (0 = none).
   SQUASH_TIME: 0.12,           // Seconds the landing squash lasts.
   MARKER_ALPHA: 0.45,         // How see-through the landing marker is (0 = invisible, 1 = solid).
+
+  // --- Melting floes (Level 2: Thin Ice) ---
+  MELT_DELAY: 2.5,             // Seconds after Pip lands before a melting floe sinks (PRD: 2.5 s).
+  MELT_SHRINK: 0.85,           // A melting floe slowly shrinks to this size (85%) while it counts down.
+  MELT_SINK_TIME: 0.8,         // Seconds the floe takes to sink and disappear.
+
+  // --- Slippery floes (Level 3: Slip and Slide) ---
+  SLIDE_TIME: 0.45,            // Seconds Pip slides on slippery ice before the next hop.
+  SLIDE_FACTOR: 0.6,           // How much of Pip's sideways speed carries into the slide (0 = none, 1 = all).
+  SLIDE_MIN_SPEED: 80,         // Pip always slides at least this fast (pixels per second), even landing straight.
+
+  // --- Wind (Level 4: Gusty Day) ---
+  WIND_PUSH: 140,              // How hard a gust pushes Pip sideways, in pixels per second (steering is 320).
+  GUST_CALM_TIME: 1.5,         // Seconds of calm between gusts.
+  GUST_WARNING_TIME: 1.0,      // Seconds of faint warning lines before a gust starts.
+  GUST_BLOW_TIME: 1.6,         // Seconds a gust blows.
+
+  // --- Whales (Level 5: Whale Lift) ---
+  WHALE_DISTANCE: 520,         // How far a whale launches Pip, in pixels (a normal hop is 220, a long one 300).
+  WHALE_AIR_TIME: 1.4,         // Seconds in the air after a whale launch.
+  WHALE_PEAK_SCALE: 2.2,       // How big Pip looks at the top of a whale launch.
+
+  // --- Fish ---
+  FISH_PICKUP_RADIUS: 45,      // Pip collects a fish when this close to it, in pixels.
 
   // --- Camera ---
   CAMERA_PIP_SCREEN_Y: 500,    // Where Pip sits on screen, pixels from the top (720 tall, so 500 is in the lower third).

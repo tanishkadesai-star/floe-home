@@ -5,6 +5,7 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import vm from 'node:vm';
+import { checkLevels } from './check-levels.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
@@ -48,28 +49,15 @@ check('Pip sits in the lower third of the screen',
   T.CAMERA_PIP_SCREEN_Y >= T.GAME_HEIGHT * 2 / 3 && T.CAMERA_PIP_SCREEN_Y < T.GAME_HEIGHT);
 check('landing margin is small (0 to 30 px)', T.LANDING_MARGIN >= 0 && T.LANDING_MARGIN <= 30);
 
-// ---------- Level 1 layout ----------
-const level = JSON.parse(read('data/levels/level-1.json'));
-check('Level 1 is called "First Hop"', level.name === 'First Hop');
-check('Level 1 has 20 floes (PRD)', level.floes.length === 20);
-check('Level 1 starts at y = 0', level.floes[0].y === 0);
-check('every floe is on screen left-to-right',
-  level.floes.every((f) => f.x >= T.FLOE_WIDTH / 2 && f.x <= T.GAME_WIDTH - T.FLOE_WIDTH / 2));
+// ---------- Mechanics numbers ----------
+check('melting floes sink 2.5 s after landing (PRD)', T.MELT_DELAY === 2.5);
+check('wind is weaker than steering, so Pip can fight a gust', T.WIND_PUSH < T.STEER_SPEED);
+check('a whale launches further than a long hop', T.WHALE_DISTANCE > T.HOP_DISTANCE_LONG);
+check('gusts warn before they blow', T.GUST_WARNING_TIME > 0);
 
-// Every gap must be reachable in one hop: forward distance between short and long hop
-// (with the floe's size and landing margin), and sideways within steering range.
-const reachY = T.FLOE_WIDTH * T.FLOE_DEPTH_RATIO / 2 + T.LANDING_MARGIN;
-const reachX = T.STEER_SPEED * T.AIR_TIME + T.FLOE_WIDTH / 2;
-let reachable = true;
-for (let i = 1; i < level.floes.length; i++) {
-  const gap = level.floes[i].y - level.floes[i - 1].y;
-  const side = Math.abs(level.floes[i].x - level.floes[i - 1].x);
-  if (gap < T.HOP_DISTANCE_SHORT - reachY || gap > T.HOP_DISTANCE_LONG + reachY || side > reachX) {
-    console.log(`      floe ${i} can't be reached from floe ${i - 1} (gap ${gap}, sideways ${side})`);
-    reachable = false;
-  }
-}
-check('every floe can be reached in one hop', reachable);
+// ---------- Levels (see tests/check-levels.mjs) ----------
+for (let n = 1; n <= 5; n++) check(`data/levels/level-${n}.json exists`, existsSync(join(root, `data/levels/level-${n}.json`)));
+checkLevels(T, (p) => JSON.parse(read(p)), check);
 
 console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`);
 process.exit(failures === 0 ? 0 : 1);
