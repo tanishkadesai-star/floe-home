@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import vm from 'node:vm';
 import { checkLevels } from './check-levels.mjs';
+import { checkAdaptive } from './check-adaptive.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
@@ -57,7 +58,7 @@ check('gusts warn before they blow', T.GUST_WARNING_TIME > 0);
 
 // ---------- Screens are all loaded, in the right order ----------
 const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
-for (const f of ['ui.js', 'progress.js', 'title-scene.js', 'level-select-scene.js', 'level-scene.js', 'pause-scene.js', 'complete-scene.js']) {
+for (const f of ['ui.js', 'progress.js', 'adaptiveAi.js', 'title-scene.js', 'level-select-scene.js', 'level-scene.js', 'pause-scene.js', 'complete-scene.js']) {
   check(`index.html loads src/${f}`, scripts.includes(`src/${f}`));
 }
 check('main.js is loaded last', scripts[scripts.length - 1] === 'src/main.js');
@@ -100,6 +101,11 @@ check('damaged saved data starts a fresh game instead of crashing', P.bestStars(
 // ---------- Levels (see tests/check-levels.mjs) ----------
 for (let n = 1; n <= 5; n++) check(`data/levels/level-${n}.json exists`, existsSync(join(root, `data/levels/level-${n}.json`)));
 checkLevels(T, (p) => JSON.parse(read(p)), check);
+
+// ---------- Adaptive difficulty AI (see tests/check-adaptive.mjs) ----------
+check('adaptiveAi.js loads before the level code',
+  scripts.indexOf('src/adaptiveAi.js') < scripts.indexOf('src/level-scene.js'));
+checkAdaptive(read, check);
 
 console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`);
 process.exit(failures === 0 ? 0 : 1);

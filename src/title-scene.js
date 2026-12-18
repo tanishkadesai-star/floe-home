@@ -26,6 +26,8 @@ class TitleScene extends Phaser.Scene {
     UI.button(this, cx, 600, 'Play', () => this.play());
     this.add.text(cx, 672, `Fish collected: ${Progress.data.totalFish}`, { ...TEXT_STYLE, fontSize: '26px', strokeThickness: 5 }).setOrigin(0.5);
 
+    // F1 opens the AI panel in a level. Claiming it here (for the whole game) stops the browser's help page.
+    this.input.keyboard.addCapture('F1');
     this.input.keyboard.on('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') this.play();
     });

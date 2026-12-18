@@ -2,7 +2,6 @@
 // Numbers: src/tuning.js. Screens: title, level select, level, pause, level complete.
 
 Progress.load();   // read saved stars and fish from this browser
-
 window.floeHomeGame = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game',
